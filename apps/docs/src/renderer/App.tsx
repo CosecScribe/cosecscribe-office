@@ -817,6 +817,7 @@ const WORD_COUNT_SLOW_INTERVAL_MS = 2000
 /** consecutive follow-up passes a pass may schedule for itself */
 import { runHeadlessDocumentExport } from './headless-export'
 import { installMcpBridge } from './mcp-bridge'
+import { installCosecEmbed } from './cosec-embed' // CosecScribe: embedding hook
 import {
   clampDocsZoom,
   DOCS_ZOOM_MAX,
@@ -2723,6 +2724,12 @@ export function App() {
     if (tornDown || !editor) return
     return installMcpBridge({ getCtx: () => fileCtxRef.current })
   }, [tornDown, editor])
+
+  // CosecScribe (modified): expose commands and the Markdown export to the Mac app
+  useEffect(() => {
+    if (tornDown || !editor) return
+    return installCosecEmbed({ editor, run: runCommand, dirty: () => isDocDirty(fileCtxRef.current) })
+  }, [tornDown, editor, runCommand])
 
   // Recompute the document-level line-height factor while editing:
   // docStyleCss decides it once at parse time, so typing CJK into a blank document

@@ -1094,7 +1094,16 @@ export function App() {
   } | null>(null)
   const [_recent, setRecent] = useState<string[]>([])
   const [settings, setSettings] = useState<AiSettings>(DEFAULT_SETTINGS)
-  const [showAi, setShowAi] = useState(() => aiPanelInitiallyOpen('aidocs.showAi'))
+  const [showAiState, setShowAiState] = useState(() => aiPanelInitiallyOpen('aidocs.showAi'))
+  // CosecScribe (modified): inside the app the assistant's pane is always there, beside the minutes
+  const cosecHost = useMemo(isCosecHost, [])
+  const showAi = cosecHost || showAiState
+  const setShowAi = useCallback(
+    (next: boolean | ((open: boolean) => boolean)) => {
+      if (!cosecHost) setShowAiState(next)
+    },
+    [cosecHost],
+  )
   // Settings › "show the AI sidebar" off hides the panel and its rail the way Word
   // treats the Copilot pane: an explicit Ask-AI action (ribbon, context menu,
   // shortcut, preset) still opens the panel for this document, and closing it
@@ -7744,7 +7753,11 @@ export function App() {
     stepZoom: (dir) => setZoom((z) => stepDocsZoom(z, dir)),
     setZoom: (pct) => setZoom(clampDocsZoom(pct)),
     zoomFit,
-    toggleAi: () => setShowAi((v) => !v),
+    toggleAi: () => {
+      // CosecScribe: the ribbon's Assistant button goes to the pane's box
+      if (cosecHost) document.querySelector<HTMLTextAreaElement>('.ai-composer textarea')?.focus()
+      else setShowAi((v) => !v)
+    },
     toggleDark: () => updateDarkPage(!darkPageRef.current),
     toggleMarks: () => setShowMarks((v) => !v),
     toggleStylesPane: () => setShowStylesPane((v) => !v),
@@ -9044,7 +9057,14 @@ export function App() {
             : {
                 ...written,
                 paras: written.paras?.map((p) =>
-                  p.cells ? p : { ...p, align: Array.isArray(align) ? (align[line++] ?? align[align.length - 1]!) : align },
+                  p.cells
+                    ? p
+                    : {
+                        ...p,
+                        align: Array.isArray(align)
+                          ? (align[line++] ?? align[align.length - 1]!)
+                          : align,
+                      },
                 ),
               }
         ctx.commit(kind, next, view)
@@ -10127,7 +10147,9 @@ export function App() {
     extras: aiDocExtras,
     notes: aiNotesAccess,
     blocks: doc?.parsed.blocks ?? [],
-    numIdFallback: doc?.isBlank ? { bullet: BLANK_BULLET_NUM_ID, ordered: BLANK_ORDERED_NUM_ID } : null,
+    numIdFallback: doc?.isBlank
+      ? { bullet: BLANK_BULLET_NUM_ID, ordered: BLANK_ORDERED_NUM_ID }
+      : null,
   }
   return (
     <div

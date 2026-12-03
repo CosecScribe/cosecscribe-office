@@ -179,3 +179,36 @@ describe('a tracked replacement marks only what changed', () => {
     expect(texts).toEqual(['deletion:N2.50', 'deletion:The', 'insertion:A', 'insertion:N2.75'])
   })
 })
+
+describe('the streamed reply', () => {
+  it('shows the words once, as they arrive', async () => {
+    const { createAppTransport } = await import('../src/renderer/cosec-agent')
+    const run = (ask: AskModel) =>
+      new Promise<string[]>((resolve) => {
+        const deltas: string[] = []
+        createAppTransport(ask).stream({ system: '', messages: [], tools: [] } as never, {
+          onDelta: (text: string) => deltas.push(text),
+          onToolCall: () => undefined,
+          onDone: () => resolve(deltas),
+          onError: () => resolve(['error']),
+        } as never)
+      })
+    // streamed in pieces: the whole reply at the end adds nothing
+    expect(
+      await run(async (_request, onDelta) => {
+        onDelta?.('The dividend ')
+        onDelta?.('reads N2.75.')
+        return { text: 'The dividend reads N2.75.' }
+      }),
+    ).toEqual(['The dividend ', 'reads N2.75.'])
+    // not streamed: the reply arrives whole
+    expect(await run(async () => ({ text: 'Done.' }))).toEqual(['Done.'])
+    // a stream cut short: the rest follows
+    expect(
+      await run(async (_request, onDelta) => {
+        onDelta?.('Done')
+        return { text: 'Done. Two changes.' }
+      }),
+    ).toEqual(['Done', '. Two changes.'])
+  })
+})

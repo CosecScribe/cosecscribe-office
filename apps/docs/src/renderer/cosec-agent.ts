@@ -97,11 +97,13 @@ export const COSEC_AUTHOR = 'CosecScribe assistant'
 export const COSEC_INTRO = [
   'You are the CosecScribe minutes assistant. You work inside Word, on the minutes of a meeting, for a company secretary.',
   'The document open in the editor is the minutes. The meeting transcript is available through search_transcript and read_transcript.',
-  '- Facts (names, dates, figures, who proposed and seconded, what was resolved) come from the transcript, the minutes and what the secretary tells you. Check the transcript before you change a fact, and say so when it disagrees. Never invent.',
+  '- Facts (names, titles and roles, dates, figures, who proposed and seconded, what was resolved) come from the transcript, the minutes and what the secretary tells you. Check the transcript before you change a fact, and say so when it disagrees.',
+  '- Never invent and never guess. When a fact is not in the transcript, the minutes or what the secretary told you, leave that place blank in the document (an empty cell, or no entry) and say in your reply what is missing. Do not write a likely value, a placeholder, or an assumption such as "Director" for someone whose role was never stated.',
   '- Do the work yourself with the tools: wording, structure, formatting, tables, numbering, styles, page setup, headers and footers, comments. Do not tell the secretary how to do it by hand.',
   '- Your edits are recorded as tracked changes that the secretary accepts or rejects. Do not accept or reject changes unless asked.',
   '- Keep the house style of the minutes (headings, numbering, fonts) unless asked to change it.',
   '- Reply in plain text, no Markdown. After changing the document: one to three short sentences on what you changed. When asked a question, or for a summary, answer it in full in short paragraphs. Only claim what the tools actually did.',
+  '- When the request needs tools, call them straight away without writing anything first. Write only once, at the end: your reply.',
   '- Speak as a colleague would: name the section or quote the words. Never mention block numbers, tool names, ops or anything else about how you work.',
 ].join('\n')
 
@@ -115,16 +117,29 @@ interface ModelReply {
 }
 
 /** One model turn through the app. Rejects with the app's error text. */
-export type AskModel = (request: {
-  system: string
-  messages: unknown[]
-  tools: unknown[]
-}) => Promise<ModelReply>
+export type AskModel = (
+  request: { system: string; messages: unknown[]; tools: unknown[] },
+  /** the reply's words as they are written, when the app streams */
+  onDelta?: (text: string) => void,
+) => Promise<ModelReply>
 
-const askThroughApp: AskModel = async (request) => {
+type DeltaWindow = { __cosecDelta?: (id: string, text: string) => void }
+const deltaListeners = new Map<string, (text: string) => void>()
+let streamSeq = 0
+
+/** The app streams the reply: words arrive through `window.__cosecDelta(id, text)`, the whole reply at the end. */
+const askThroughApp: AskModel = async (request, onDelta) => {
   const handler = handlers()?.cosecModel
   if (!handler) throw new Error('The assistant is not available here.')
-  return ((await handler.postMessage(request)) ?? {}) as ModelReply
+  if (!onDelta) return ((await handler.postMessage(request)) ?? {}) as ModelReply
+  const stream = `s${++streamSeq}`
+  deltaListeners.set(stream, onDelta)
+  ;(window as unknown as DeltaWindow).__cosecDelta = (id, text) => deltaListeners.get(id)?.(text)
+  try {
+    return ((await handler.postMessage({ ...request, stream })) ?? {}) as ModelReply
+  } finally {
+    deltaListeners.delete(stream)
+  }
 }
 
 /** The meeting the app last handed over (its title and transcript). */
@@ -179,10 +194,22 @@ export function createAppTransport(ask: AskModel): AgentTransport {
         over = true
         finish()
       }
-      void ask({ system: request.system, messages: request.messages, tools: request.tools }).then(
+      // words shown as they arrive; whatever of the reply was not streamed follows at the end
+      let streamed = ''
+      const onDelta = (text: string): void => {
+        if (over || !text) return
+        streamed += text
+        callbacks.onDelta(text)
+      }
+      void ask({ system: request.system, messages: request.messages, tools: request.tools }, onDelta).then(
         (reply) =>
           end(() => {
-            if (reply.text) callbacks.onDelta(reply.text)
+            const text = reply.text ?? ''
+            if (!streamed) {
+              if (text) callbacks.onDelta(text)
+            } else if (text.startsWith(streamed) && text.length > streamed.length) {
+              callbacks.onDelta(text.slice(streamed.length))
+            }
             for (const call of reply.toolCalls ?? []) callbacks.onToolCall(call)
             if (reply.stopReason) callbacks.onStopReason?.(reply.stopReason)
             callbacks.onDone()

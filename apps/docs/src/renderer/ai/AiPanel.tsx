@@ -1512,7 +1512,7 @@ export function AiPanel({
               onMove={(side) => window.desktop.setAiPanelPrefs({ side })}
             />
           )}
-          {(chat.length > 0 || historicChat.length > 0) && (
+          {!cosec && (chat.length > 0 || historicChat.length > 0) && (
             <button
               className="ai-header-btn"
               onClick={newChat}
@@ -1522,7 +1522,7 @@ export function AiPanel({
               <IconNewChat size={16} />
             </button>
           )}
-          {onCollapse && (
+          {!cosec && onCollapse && (
             <button
               className="ai-header-btn ai-panel-collapse"
               onClick={onCollapse}
@@ -1548,7 +1548,9 @@ export function AiPanel({
                 {entry.role === 'user' && entry.skills && (
                   <AiSkillChips lang={lang} names={entry.skills} />
                 )}
-                {entry.tools && entry.tools.length > 0 && <ToolChipList tools={entry.tools} />}
+                {!cosec && entry.tools && entry.tools.length > 0 && (
+                  <ToolChipList tools={entry.tools} />
+                )}
                 {entry.text && (
                   <div dir="auto">
                     <Markdown text={entry.text} navs={[docNav, fileNav]} />
@@ -1556,7 +1558,7 @@ export function AiPanel({
                 )}
               </div>
             ))}
-            <div className="ai-history-sep">{t('aiHistorySep')}</div>
+            {!cosec && <div className="ai-history-sep">{t('aiHistorySep')}</div>}
           </>
         )}
         {chat.length === 0 && historicChat.length === 0 && (

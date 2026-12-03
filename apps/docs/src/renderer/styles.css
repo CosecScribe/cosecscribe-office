@@ -117,7 +117,8 @@
   --docs-paper-mark: #2b7cd3;
   --docs-paper-grid: rgb(43 124 211 / 13%);
   --docs-paper-hf-line: #d0d0d0;
-  --docs-paper-crop-mark: #b4b4b4;
+  /* CosecScribe: no crop marks at the text corners (the user asked for a clean page). */
+  --docs-paper-crop-mark: transparent;
   --docs-paper-chip-bg: #fafafa;
   --docs-paper-select-bg: #e8f1fb;
   --docs-paper-stripe: #f0f0f0;
@@ -5572,7 +5573,7 @@ th[data-rev-fmt] {
     --docs-paper-mark: #468edb;
     --docs-paper-grid: rgb(70 142 219 / 13%);
     --docs-paper-hf-line: #474747;
-    --docs-paper-crop-mark: #606060;
+    --docs-paper-crop-mark: transparent;
     --docs-paper-chip-bg: #222222;
     --docs-paper-select-bg: #222a32;
     --docs-paper-stripe: #2b2b2b;

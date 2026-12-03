@@ -1052,8 +1052,23 @@ function runFindReplace(op: Op, env: RunEnv): OpResult {
     // the redaction mark belongs to the reader, so a rewrite never inherits it
     for (const r of [...replacements].reverse()) {
       const marks = r.marks.filter((m) => m.type.name !== REDACT_MARK)
-      if (replace) tr.replaceWith(r.from, r.to, schema.text(replace, marks))
-      else tr.delete(r.from, r.to)
+      // CosecScribe (modified): only the words that differ are replaced, so a
+      // tracked change strikes "1. " and not the sentence it was found by
+      const found = tr.doc.textBetween(r.from, r.to)
+      // (tracked edits only: an untracked replacement has nothing to show, and keeps the run it replaces)
+      const hunks =
+        ctx.track && found.length === r.to - r.from
+          ? changedWords(found, replace)
+          : [{ from: 0, to: found.length, text: replace }]
+      for (const h of [...hunks].reverse()) {
+        const from = r.from + h.from
+        const to = r.from + h.to
+        // an insertion takes the formatting of the text it lands in
+        const here = h.from > 0 ? tr.doc.resolve(from).marks().filter((m) => m.type.name !== REDACT_MARK) : marks
+        if (h.text && from === to) tr.insert(from, schema.text(h.text, here))
+        else if (h.text) tr.replaceWith(from, to, schema.text(h.text, here))
+        else if (from < to) tr.delete(from, to)
+      }
     }
 
     let damaged = 0
@@ -1082,6 +1097,64 @@ function runFindReplace(op: Op, env: RunEnv): OpResult {
     skippedDeleted,
     detail: t('aiCmdReplacedCount', { count: replacements.length }),
   }
+}
+
+const WORD_TOKENS = /[\p{L}\p{N}]+(?:[.,'’-][\p{L}\p{N}]+)*|\s+|[^\p{L}\p{N}\s]/gu
+
+/**
+ * The parts of `found` that `replace` changes, by whole words: offsets into
+ * `found` and the text that goes there ("N2.50" → "N2.75" changes the figure,
+ * not two digits of it; a sentence with one new word changes that word).
+ * Added by CosecScribe.
+ */
+export function changedWords(found: string, replace: string): Array<{ from: number; to: number; text: string }> {
+  const a = found.match(WORD_TOKENS) ?? []
+  const b = replace.match(WORD_TOKENS) ?? []
+  if (a.length * b.length > 250_000) return found === replace ? [] : [{ from: 0, to: found.length, text: replace }]
+  // longest common run of tokens, from the ends of both
+  const lcs: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0))
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      lcs[i]![j] = a[i] === b[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!)
+    }
+  }
+  const hunks: Array<{ from: number; to: number; text: string }> = []
+  let open: { from: number; to: number; text: string } | null = null
+  let i = 0
+  let j = 0
+  let at = 0
+  const change = (): { from: number; to: number; text: string } => (open ??= { from: at, to: at, text: '' })
+  while (i < a.length || j < b.length) {
+    // white space alone is a poor anchor: between two changed words it joins them into one change
+    const same = i < a.length && j < b.length && a[i] === b[j]
+    const anchors = same && !(open && /^\s+$/.test(a[i]!) && a[i + 1] !== b[j + 1])
+    if (anchors) {
+      if (open) hunks.push(open)
+      open = null
+      at += a[i]!.length
+      i++
+      j++
+    } else if (same || (j < b.length && (i === a.length || lcs[i]![j + 1]! >= lcs[i + 1]![j]!))) {
+      if (same) {
+        change().to += a[i]!.length
+        at += a[i]!.length
+        i++
+      }
+      change().text += b[j]!
+      j++
+    } else {
+      change().to += a[i]!.length
+      at += a[i]!.length
+      i++
+    }
+  }
+  if (open) hunks.push(open)
+  const out = hunks.filter((h) => h.to > h.from || h.text)
+  // most of it rewritten in several places reads better as one change than as confetti
+  const words = (text: string): number => (text.match(/[\p{L}\p{N}]+/gu) ?? []).length
+  const struck = out.reduce((n, h) => n + words(found.slice(h.from, h.to)), 0)
+  if (out.length > 1 && struck * 2 > words(found)) return [{ from: 0, to: found.length, text: replace }]
+  return out
 }
 
 /** does this text node currently carry the color / size the op asks to match? */

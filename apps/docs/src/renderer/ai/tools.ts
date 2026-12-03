@@ -605,7 +605,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: 'set_header_footer',
     description:
       'Set the page header or footer text (the current contents are listed in the message context). Plain text; \\n separates lines; the tokens {PAGE} and {NUMPAGES} become live page-number fields; an empty string clears the text. ' +
-      'Per-line alignment/styling of the existing header/footer is preserved; images in it are untouched. view "first"/"even" writes the different-first-page / even-page variant (enabling that setting if needed).',
+      'Per-line alignment/styling of the existing header/footer is preserved unless align is given; images in it are untouched. view "first"/"even" writes the different-first-page / even-page variant (enabling that setting if needed).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -618,6 +618,10 @@ export const AGENT_TOOLS: AgentToolDef[] = [
           type: 'string',
           enum: ['default', 'first', 'even'],
           description: 'which variant to write (default when omitted)',
+        },
+        align: {
+          description:
+            'alignment: "left", "center" or "right" for every line, or one per line as an array, e.g. ["left","right"]; omit to keep the current alignment',
         },
       },
       required: ['kind', 'text'],
@@ -664,8 +668,17 @@ export const AGENT_TOOLS: AgentToolDef[] = [
 export interface AiHeaderFooterAccess {
   read(): AiHfState
   /** returns an error message, or null on success */
-  set(kind: 'header' | 'footer', view: 'default' | 'first' | 'even', text: string): string | null
+  set(
+    kind: 'header' | 'footer',
+    view: 'default' | 'first' | 'even',
+    text: string,
+    /** CosecScribe: alignment of every line, or of each line in turn; omitted keeps what is there */
+    align?: HfAlign | HfAlign[],
+  ): string | null
 }
+
+export type HfAlign = 'left' | 'center' | 'right'
+const HF_ALIGNS: readonly string[] = ['left', 'center', 'right']
 
 /**
  * The App-owned comments store, handed to the tool executor. Mutations run
@@ -1967,7 +1980,13 @@ function executeSyncTool(
       if (text.length > 2000) {
         return fail(summaryOf(), 'text is too long for a header/footer (2000 characters max)')
       }
-      const error = hf.set(kind, view, text)
+      const rawAlign = call.input.align
+      const aligns = rawAlign === undefined || rawAlign === null ? [] : Array.isArray(rawAlign) ? rawAlign : [rawAlign]
+      if (aligns.some((a) => !HF_ALIGNS.includes(String(a)))) {
+        return fail(summaryOf(), 'align must be "left", "center" or "right" (or one of them per line)')
+      }
+      const align = aligns.length === 0 ? undefined : aligns.length === 1 ? (aligns[0] as HfAlign) : (aligns as HfAlign[])
+      const error = hf.set(kind, view, text, align)
       if (error) return fail(summaryOf(), error)
       return {
         output: `Updated the ${kind}${view !== 'default' ? ` (${view}-page variant)` : ''}.`,

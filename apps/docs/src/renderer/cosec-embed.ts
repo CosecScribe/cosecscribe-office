@@ -67,6 +67,27 @@ export function splitEdit(edit: AssistantEdit): AssistantEdit[] | null {
   return pairs.length ? pairs : null
 }
 
+/**
+ * Tracked changes as a person counts them: a word struck and its replacement
+ * are one change, and reformatting a paragraph that was also reworded is part
+ * of that change.
+ */
+export function countChanges(
+  entries: Array<{ type: string; blockIndex: number; from: number; to: number; author: string }>,
+): number {
+  const isText = (type: string): boolean => type === 'insertion' || type === 'deletion'
+  const text = entries.filter((e) => isText(e.type)).sort((a, b) => a.from - b.from)
+  let count = 0
+  let last: (typeof text)[number] | null = null
+  for (const e of text) {
+    if (!(last && e.from <= last.to && e.author === last.author && e.blockIndex === last.blockIndex)) count++
+    last = last && e.from <= last.to ? { ...e, to: Math.max(e.to, last.to) } : e
+  }
+  const reworded = new Set(text.map((e) => e.blockIndex))
+  const reformatted = new Set(entries.filter((e) => !isText(e.type) && !reworded.has(e.blockIndex)).map((e) => e.blockIndex))
+  return count + reformatted.size
+}
+
 export function installCosecEmbed(deps: {
   editor: Editor
   run: (command: ActionCommandId, payload?: string) => void
@@ -74,13 +95,17 @@ export function installCosecEmbed(deps: {
   access: () => CosecAgentAccess | null
 }): () => void {
   const { editor } = deps
-  const agent = createCosecAgent({ editor, access: deps.access })
+  const agent = createCosecAgent({
+    editor,
+    access: deps.access,
+    run: (command, payload) => deps.run(command as ActionCommandId, payload),
+  })
   const pill = createAskPill(editor)
   const api: CosecDocs = {
     run: (command, payload) => deps.run(command as ActionCommandId, payload),
     markdown: async () => {
       await waitForFullContent()
-      return documentToMarkdown(editor).markdown
+      return documentToMarkdown(editor, { skipTableOfContents: true }).markdown
     },
     html: () => editor.getHTML(),
     dirty: deps.dirty,
@@ -108,7 +133,7 @@ export function installCosecEmbed(deps: {
       }
       return { applied, missed }
     },
-    changes: () => listRevisionEntries(editor.state.doc).length,
+    changes: () => countChanges(listRevisionEntries(editor.state.doc)),
     resolveAll: (action) => deps.run(action === 'accept' ? 'accept-revision' : 'reject-revision', 'all'),
     nextChange: () => deps.run('revision-next'),
     setAssistant: (on) => pill.enable(on),

@@ -35,7 +35,11 @@ function imageExt(src: string): string | null {
  * blocks become a display formula, a field's visible text, a picture, or
  * nothing. Pictures are collected for the writer and referenced by name.
  */
-export function documentToMarkdown(editor: Editor): MarkdownExport {
+export function documentToMarkdown(
+  editor: Editor,
+  /** CosecScribe: a table of contents is layout, not minutes text */
+  options: { skipTableOfContents?: boolean } = {},
+): MarkdownExport {
   const top = editor.state.doc
   const parts: string[] = []
   const images: MarkdownImage[] = []
@@ -64,6 +68,8 @@ export function documentToMarkdown(editor: Editor): MarkdownExport {
     }
     flush(index - 1)
     if (isTrackedDeleted(node)) return
+    const field = node.attrs.fieldDisplay as { kind?: string } | null
+    if (options.skipTableOfContents && field?.kind === 'tocLine') return
     const formula = node.attrs.formulaDisplay as { tokens?: string[]; latex?: string } | null
     if (formula?.latex) {
       parts.push(`<formula>${escapeHtml(formula.latex)}</formula>`)

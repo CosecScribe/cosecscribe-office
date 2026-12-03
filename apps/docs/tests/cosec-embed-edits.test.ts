@@ -4,7 +4,7 @@
  * per paragraph before they are tracked in the document.
  */
 import { describe, expect, it } from 'vitest'
-import { plainLine, splitEdit } from '../src/renderer/cosec-embed'
+import { countChanges, plainLine, splitEdit } from '../src/renderer/cosec-embed'
 
 describe('assistant edits for Word', () => {
   it('drops Markdown markers', () => {
@@ -25,5 +25,15 @@ describe('assistant edits for Word', () => {
       { find: 'Resolved that X', replace: 'IT WAS RESOLVED THAT X' },
     ])
     expect(splitEdit({ find: 'A\nB', replace: 'A only' })).toBeNull()
+  })
+})
+
+describe('counting tracked changes', () => {
+  const e = (type: string, blockIndex: number, from: number, to: number) => ({ type, blockIndex, from, to, author: 'a' })
+  it('counts a replacement once, and reformatting with rewording once', () => {
+    expect(countChanges([e('deletion', 1, 10, 13), e('insertion', 1, 13, 18)])).toBe(1)
+    expect(countChanges([e('deletion', 1, 10, 13), e('insertion', 1, 30, 35)])).toBe(2)
+    expect(countChanges([e('deletion', 7, 10, 13), e('format', 7, 9, 60), e('deletion', 8, 70, 73), e('format', 8, 69, 120)])).toBe(2)
+    expect(countChanges([e('format', 0, 1, 20), e('format', 0, 20, 30), e('format', 2, 40, 50)])).toBe(2)
   })
 })

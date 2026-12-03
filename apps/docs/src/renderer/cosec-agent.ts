@@ -27,7 +27,7 @@ import {
 } from '@genoffice/agent-core'
 import { createDocsSkill } from './ai/docs-skill'
 import { buildDocWriterRequest, DOC_MAX_CHARS, extractFragment } from './ai/doc-writer'
-import { findNumId, type NumIds } from './ai/protocol'
+import { blockRangePositions, findNumId, type NumIds } from './ai/protocol'
 import type { AiNotesAccess } from './ai/note-ops'
 import type { AiPageSetupAccess } from './ai/page-setup'
 import type { AiCommentsAccess, AiDocExtras, AiHeaderFooterAccess } from './ai/tools'
@@ -96,6 +96,7 @@ const INTRO = [
   '- Your edits are recorded as tracked changes that the secretary accepts or rejects. Do not accept or reject changes unless asked.',
   '- Keep the house style of the minutes (headings, numbering, fonts) unless asked to change it.',
   '- Reply in plain text, no Markdown, in one to three short sentences: what you changed or the answer. Only claim what the tools actually did.',
+  '- Speak as a colleague would: name the section or quote the words. Never mention block numbers, tool names, ops or anything else about how you work.',
 ].join('\n')
 
 type Handlers = Record<
@@ -240,9 +241,118 @@ export function createMeetingSkill(getMeeting: () => CosecMeeting | null): Agent
   }
 }
 
+/**
+ * Word's own commands, the ones on the ribbon that the document tools do not
+ * already cover and that need no dialog: name → what it does (and its value).
+ */
+export const WORD_COMMANDS: Record<string, string> = {
+  'insert-page-break': 'page break at the place given',
+  'insert-blank-page': 'blank page at the place given',
+  'insert-column-break': 'column break at the place given',
+  'insert-horizontal-line': 'horizontal rule at the place given',
+  'insert-toc': 'table of contents from the headings, at the place given',
+  'update-toc': 'refresh the table of contents (entries and page numbers)',
+  'update-index': 'refresh the index',
+  'insert-field': 'a live field at the place given; value: the field code, e.g. "PAGE", "NUMPAGES", "DATE \\@ \"d MMMM yyyy\""',
+  'insert-symbol': 'a symbol at the place given; value: the character, e.g. "§", "©", "₦", "✓"',
+  'page-number': 'page numbers; value: "footer,center" (header|footer, then left|center|right|inside|outside)',
+  'page-number-remove': 'remove the page numbers',
+  'remove-header-footer': 'clear a header or footer; value: "header" or "footer"',
+  'remove-cover-page': 'remove the cover page',
+  'page-orientation': 'value: "portrait" or "landscape"',
+  'page-columns': 'lay the text out in columns; value: how many, e.g. "2"',
+  'page-color': 'page background; value: a hex colour like "#FFFFFF", or "none"',
+  'change-case': 'case of the blocks given; value: "upper", "lower", "title", "sentence" or "toggle"',
+  'clear-formatting': 'strip direct formatting from the blocks given',
+  'table-autofit-contents': 'fit the table at the place given to its contents',
+  'table-autofit-window': 'fit the table at the place given to the page width',
+  'table-distribute-rows': 'make the rows of the table at the place given the same height',
+  'table-distribute-columns': 'make the columns of the table at the place given the same width',
+  'table-repeat-header': 'repeat the first row of the table at the place given on every page (toggles)',
+  'table-delete-table': 'delete the table at the place given',
+  undo: 'undo the last edit',
+  redo: 'redo',
+}
+
+const WORD_COMMAND_TOOL = 'word_command'
+
+/** The ribbon as a skill: one tool that runs a Word command at a block. */
+export function createCommandSkill(
+  getEditor: () => Editor,
+  run: (command: string, payload?: string) => void,
+): AgentSkill {
+  const list = Object.entries(WORD_COMMANDS)
+    .map(([name, what]) => `- ${name}: ${what}`)
+    .join('\n')
+  return {
+    id: 'word-commands',
+    systemPrompt:
+      "# Word's own commands\n" +
+      `${WORD_COMMAND_TOOL} runs a ribbon command. Use it for what the document tools above do not do (breaks, table of contents, page numbers, fields, columns, case, table fitting, undo). ` +
+      'A command works where the caret is: give blockIndex (and endBlockIndex for a range) from the block list; "start" or "end" puts the caret before or after that block\'s text, "select" selects the blocks. ' +
+      'These edits apply at once and are not tracked changes.\n' +
+      list,
+    tools: [
+      {
+        name: WORD_COMMAND_TOOL,
+        description: `Run one of Word's ribbon commands (see "Word's own commands" in the system prompt): ${Object.keys(WORD_COMMANDS).join(', ')}.`,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            command: { type: 'string', enum: Object.keys(WORD_COMMANDS) },
+            value: { type: 'string', description: 'the value the command takes, when it takes one' },
+            blockIndex: { type: 'number', description: 'the block the command acts at (from the block list)' },
+            endBlockIndex: { type: 'number', description: 'last block of a range (with place "select")' },
+            place: { type: 'string', enum: ['start', 'end', 'select'], description: 'where in the block; default "end"' },
+          },
+          required: ['command'],
+        },
+      },
+    ],
+    executeTool: (call) => {
+      const editor = getEditor()
+      const command = String(call.input.command ?? '')
+      const what = WORD_COMMANDS[command]
+      const summary = `Word: ${command.replace(/-/g, ' ')}`
+      if (!what) {
+        return { summary, isError: true, output: `Unknown command "${command}". Commands: ${Object.keys(WORD_COMMANDS).join(', ')}` }
+      }
+      const count = editor.state.doc.childCount
+      const start = call.input.blockIndex === undefined ? null : Math.floor(Number(call.input.blockIndex))
+      if (start !== null) {
+        const end = call.input.endBlockIndex === undefined ? start : Math.floor(Number(call.input.endBlockIndex))
+        if (!(start >= 0 && end >= start && end < count)) {
+          return { summary, isError: true, output: `blockIndex must be 0–${count - 1} (endBlockIndex not before it).` }
+        }
+        const { from, to } = blockRangePositions(editor, start, end)
+        const place = call.input.place === 'start' || call.input.place === 'select' ? call.input.place : 'end'
+        if (place === 'select') editor.commands.setTextSelection({ from: from + 1, to: to - 1 })
+        else editor.commands.setTextSelection(place === 'start' ? from + 1 : to - 1)
+      }
+      const before = editor.state.doc
+      const value = call.input.value === undefined ? undefined : String(call.input.value)
+      try {
+        run(command, value === 'none' && command === 'page-color' ? '' : value)
+      } catch (err) {
+        return { summary, isError: true, output: `${command} failed: ${err instanceof Error ? err.message : String(err)}` }
+      }
+      const edited = !editor.state.doc.eq(before)
+      return {
+        summary,
+        mutated: true,
+        output: edited
+          ? `${command}: done, the document text changed. Call get_document_context for the new block list.`
+          : `${command}: ran. The document text is the same (page-level settings do not show in the block list; if text should have changed, the caret was probably in the wrong place).`,
+      }
+    },
+  }
+}
+
 export function createCosecAgent(deps: {
   editor: Editor
   access: () => CosecAgentAccess | null
+  /** runs a ribbon command (the app's runCommand) */
+  run?: (command: string, payload?: string) => void
   ask?: AskModel
 }): CosecAgent {
   const { editor } = deps
@@ -266,7 +376,14 @@ export function createCosecAgent(deps: {
     () => editor,
     numIds,
     () => ({ author }),
-    () => deps.access()?.comments,
+    () => {
+      // the assistant's comments carry its name, not the name of the person at the Mac
+      const comments = deps.access()?.comments
+      const add = comments?.add
+      return comments && add
+        ? { ...comments, add: (range, text, meta) => add(range, text, { author, initials: 'CA', ...meta }) }
+        : comments
+    },
     () => deps.access()?.hf,
     () => false,
     () => ({
@@ -308,6 +425,9 @@ export function createCosecAgent(deps: {
         : docs.executeTool(call, signal),
   }
 
+  const commands = deps.run ? [createCommandSkill(() => editor, deps.run)] : []
+  const skills = [createMeetingSkill(() => meeting), docsInApp, ...commands]
+
   const finish = (result: Omit<CosecAgentResult, 'steps' | 'changed'>): void => {
     const done = settle
     settle = null
@@ -316,7 +436,7 @@ export function createCosecAgent(deps: {
 
   const loop = new AgentLoop<unknown>({
     transport,
-    skill: composeSkills('minutes', INTRO, [createMeetingSkill(() => meeting), docsInApp]),
+    skill: composeSkills('minutes', INTRO, skills),
     maxTurns: 30,
     captureSnapshot: () => editor.getJSON(),
     events: {
@@ -354,6 +474,6 @@ export function createCosecAgent(deps: {
       finish({ text: '', cancelled: true })
     },
     busy: () => loop.busy,
-    tools: () => [...createMeetingSkill(() => meeting).tools, ...docsInApp.tools].map((tool) => tool.name),
+    tools: () => skills.flatMap((skill) => skill.tools).map((tool) => tool.name),
   }
 }

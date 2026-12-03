@@ -49,6 +49,24 @@ describe('the minutes assistant in Word', () => {
     for (const name of ['web_search', 'generate_image', 'create_document']) expect(tools).not.toContain(name)
   })
 
+  it('runs a Word command at a block', async () => {
+    const editor = minutes()
+    const ran: Array<[string, string | undefined]> = []
+    const { createCommandSkill } = await import('../src/renderer/cosec-agent')
+    const skill = createCommandSkill(() => editor, (command, payload) => {
+      ran.push([command, payload])
+      if (command === 'insert-symbol') editor.commands.insertContent(payload ?? '')
+    })
+    const run = (input: Record<string, unknown>) =>
+      skill.executeTool({ id: 'c', name: 'word_command', input }) as { output: string; isError?: boolean }
+    expect(run({ command: 'insert-symbol', value: '§', blockIndex: 1, place: 'start' }).output).toContain('text changed')
+    expect(editor.getText()).toContain('§Mrs Adaeze Okafor')
+    expect(run({ command: 'page-number', value: 'footer,center' }).output).toContain('ran')
+    expect(ran).toEqual([['insert-symbol', '§'], ['page-number', 'footer,center']])
+    expect(run({ command: 'print' }).isError).toBe(true)
+    expect(run({ command: 'undo', blockIndex: 9 }).isError).toBe(true)
+  })
+
   it('checks the transcript, then changes the document as tracked changes', async () => {
     const editor = minutes()
     const requests: Parameters<AskModel>[0][] = []
@@ -127,5 +145,37 @@ describe('the transcript tools', () => {
     expect(out).toContain('2| [00:04:10]')
     expect(out).not.toContain('1| ')
     expect(out).toContain('(lines 3–3 follow)')
+  })
+})
+
+describe('a tracked replacement marks only what changed', () => {
+  const apply = (found: string, hunks: Array<{ from: number; to: number; text: string }>): string =>
+    [...hunks].reverse().reduce((text, h) => text.slice(0, h.from) + h.text + text.slice(h.to), found)
+
+  it('changes whole words and nothing around them', async () => {
+    const { changedWords } = await import('../src/renderer/ai/ops')
+    expect(changedWords('1. The board reviewed', 'The board reviewed')).toEqual([{ from: 0, to: 3, text: '' }])
+    expect(changedWords('dividend of N2.50 was', 'dividend of N2.75 was')).toEqual([{ from: 12, to: 17, text: 'N2.75' }])
+    expect(changedWords('same', 'same')).toEqual([])
+    expect(changedWords('Mr Bello spoke', 'Mr Tunde Bello spoke')).toEqual([{ from: 3, to: 3, text: 'Tunde ' }])
+    for (const [found, replace] of [
+      ['The dividend of N2.50 was approved.', 'A final dividend of N2.75 was approved by the board.'],
+      ['The board approved the budget', 'IT WAS RESOLVED THAT the revised budget be approved'],
+      ['one two three', ''],
+      ['', 'one two'],
+    ] as const) {
+      expect(apply(found, changedWords(found, replace))).toBe(replace)
+    }
+  })
+
+  it('strikes the changed words, not the sentence', async () => {
+    const { executeOps } = await import('../src/renderer/ai/ops')
+    const editor = minutes()
+    const out = executeOps(editor, [{ op: 'findReplace', find: 'The dividend of N2.50 was', replace: 'A dividend of N2.75 was' }], {
+      track: { author: 'CosecScribe assistant' }, source: 'ai', markAi: false,
+    })
+    expect(out.ok).toBe(true)
+    const texts = listRevisionEntries(editor.state.doc).map((r) => `${r.type}:${r.text}`).sort()
+    expect(texts).toEqual(['deletion:N2.50', 'deletion:The', 'insertion:A', 'insertion:N2.75'])
   })
 })

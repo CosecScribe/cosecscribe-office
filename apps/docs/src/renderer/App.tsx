@@ -9018,7 +9018,7 @@ export function App() {
           multiSection: ctx.multiHf,
         }
       },
-      set: (kind, view, text) => {
+      set: (kind, view, text, align) => {
         const ctx = aiHfCtxRef.current
         if (ctx.locked) return 'the document is read-only; headers/footers cannot be edited'
         if (view === 'first' && !ctx.titlePg) {
@@ -9031,7 +9031,18 @@ export function App() {
           setEvenOddHfDirty(true)
           ctx.evenOddHf = true
         }
-        const next = applyHfText(ctx.valueOf(kind, view), text)
+        const written = applyHfText(ctx.valueOf(kind, view), text)
+        // CosecScribe (modified): alignment for every line, or line by line
+        let line = 0
+        const next =
+          align === undefined
+            ? written
+            : {
+                ...written,
+                paras: written.paras?.map((p) =>
+                  p.cells ? p : { ...p, align: Array.isArray(align) ? (align[line++] ?? align[align.length - 1]!) : align },
+                ),
+              }
         ctx.commit(kind, next, view)
         ctx.overlay.set(`${kind}:${view}`, next)
         return null

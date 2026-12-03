@@ -19359,3 +19359,16 @@ img.doc-inline-img.doc-multi-selected,
 .modal-customize-keyboard .ck-reset {
   margin-inline-end: auto;
 }
+
+/* CosecScribe: a block deleted whole under tracking reads as deleted (see paraMarkDel decorations) */
+.doc-block-del,
+.doc-block-del span,
+.doc-block-del td,
+.doc-block-del th {
+  color: #b91c1c !important;
+  text-decoration: line-through;
+}
+.rev-display-none .doc-block-del,
+.rev-display-simple .doc-block-del {
+  display: none;
+}

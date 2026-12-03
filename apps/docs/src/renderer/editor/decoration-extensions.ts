@@ -1467,14 +1467,20 @@ export const ParaMarkDelExtension = Extension.create({
           const decos: Decoration[] = []
           const joins = paraJoinClasses(doc, revisionDisplayState.mode)
           doc.forEach((node, offset, index) => {
-            if (!node.isTextblock && !node.attrs?.paraMarkDel) return
-            const cls = [paraDeletionClass(node), joins.get(index)].filter(Boolean).join(' ')
+            // CosecScribe (modified): a block deleted whole (an AI rewrite of a list into a
+            // table, say) carries no struck runs of its own, so it is drawn struck here
+            const gone = (node.attrs?.blockRevision as { kind?: string } | null)?.kind === 'del'
+            if (!node.isTextblock && !node.attrs?.paraMarkDel && !gone) return
+            const cls = [node.isTextblock ? paraDeletionClass(node) : null, joins.get(index), gone ? 'doc-block-del' : null]
+              .filter(Boolean)
+              .join(' ')
             if (cls) decos.push(Decoration.node(offset, offset + node.nodeSize, { class: cls }))
           })
           return decos
         },
         needsRecompute: (node) =>
           !!node.attrs?.paraMarkDel ||
+          !!node.attrs?.blockRevision ||
           (node.isTextblock && node.childCount > 0 && paraDeletionClass(node) !== null),
         signature: () => revisionDisplayState.mode,
       }),

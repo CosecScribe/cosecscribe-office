@@ -3,7 +3,10 @@
  * file is not part of upstream GenOffice; Apache-2.0, see the repository
  * LICENSE and NOTICE).
  *
- * The Mac app's assistant panel is native; the work happens here. One request
+ * Inside the CosecScribe app the editor's own AI pane (ai/AiPanel.tsx) runs on
+ * the pieces below: the model through the app, the meeting's transcript, the
+ * ribbon commands, and the editor's document tools. `createCosecAgent` is the
+ * same assistant without a pane, for the app to drive directly. One request
  * runs GenOffice's own agent loop over the docs skill — every document tool
  * the editor's AI has (read, write, format, tables, styles, page setup,
  * headers and footers, comments, notes, tracked changes) — plus the meeting's
@@ -25,6 +28,7 @@ import {
   type AgentTransport,
   type ToolExecution,
 } from '@genoffice/agent-core'
+import { cosecHandlers, tellCosecApp } from './cosec-host'
 import { createDocsSkill } from './ai/docs-skill'
 import { buildDocWriterRequest, DOC_MAX_CHARS, extractFragment } from './ai/doc-writer'
 import { blockRangePositions, findNumId, type NumIds } from './ai/protocol'
@@ -88,33 +92,21 @@ const NOT_IN_THE_APP = new Set([
   'generate_mindmap',
 ])
 
-const INTRO = [
+export const COSEC_AUTHOR = 'CosecScribe assistant'
+
+export const COSEC_INTRO = [
   'You are the CosecScribe minutes assistant. You work inside Word, on the minutes of a meeting, for a company secretary.',
   'The document open in the editor is the minutes. The meeting transcript is available through search_transcript and read_transcript.',
   '- Facts (names, dates, figures, who proposed and seconded, what was resolved) come from the transcript, the minutes and what the secretary tells you. Check the transcript before you change a fact, and say so when it disagrees. Never invent.',
   '- Do the work yourself with the tools: wording, structure, formatting, tables, numbering, styles, page setup, headers and footers, comments. Do not tell the secretary how to do it by hand.',
   '- Your edits are recorded as tracked changes that the secretary accepts or rejects. Do not accept or reject changes unless asked.',
   '- Keep the house style of the minutes (headings, numbering, fonts) unless asked to change it.',
-  '- Reply in plain text, no Markdown, in one to three short sentences: what you changed or the answer. Only claim what the tools actually did.',
+  '- Reply in plain text, no Markdown. After changing the document: one to three short sentences on what you changed. When asked a question, or for a summary, answer it in full in short paragraphs. Only claim what the tools actually did.',
   '- Speak as a colleague would: name the section or quote the words. Never mention block numbers, tool names, ops or anything else about how you work.',
 ].join('\n')
 
-type Handlers = Record<
-  string,
-  { postMessage: (m: unknown) => Promise<unknown> | void } | undefined
->
-
-function handlers(): Handlers | undefined {
-  return (window as unknown as { webkit?: { messageHandlers?: Handlers } }).webkit?.messageHandlers
-}
-
-function notify(message: Record<string, unknown>): void {
-  try {
-    void handlers()?.cosecAssistant?.postMessage(message)
-  } catch {
-    // no app listening (tests, a browser)
-  }
-}
+const handlers = cosecHandlers
+const notify = tellCosecApp
 
 interface ModelReply {
   text?: string
@@ -133,6 +125,49 @@ const askThroughApp: AskModel = async (request) => {
   const handler = handlers()?.cosecModel
   if (!handler) throw new Error('The assistant is not available here.')
   return ((await handler.postMessage(request)) ?? {}) as ModelReply
+}
+
+/** The meeting the app last handed over (its title and transcript). */
+let currentMeeting: CosecMeeting | null = null
+export const cosecMeeting = {
+  get: (): CosecMeeting | null => currentMeeting,
+  set: (meeting: CosecMeeting | null): void => {
+    currentMeeting = meeting
+  },
+}
+
+/** A skill without the tools that need the editor's desktop bridge. */
+export function withoutDesktopTools(skill: AgentSkill): AgentSkill {
+  return {
+    id: skill.id,
+    get systemPrompt() {
+      return skill.systemPrompt
+    },
+    get tools() {
+      return skill.tools.filter((tool) => !NOT_IN_THE_APP.has(tool.name))
+    },
+    buildContext: () => skill.buildContext?.() ?? '',
+    executeTool: (call, signal) =>
+      NOT_IN_THE_APP.has(call.name)
+        ? { summary: call.name, output: `${call.name} is not available in this app.`, isError: true }
+        : skill.executeTool(call, signal),
+  }
+}
+
+/** The assistant's comments carry its name, not the name of the person at the Mac. */
+export function assistantComments(
+  comments: AiCommentsAccess | undefined,
+  author: string = COSEC_AUTHOR,
+): AiCommentsAccess | undefined {
+  const add = comments?.add
+  return comments && add
+    ? { ...comments, add: (range, text, meta) => add(range, text, { author, initials: 'CA', ...meta }) }
+    : comments
+}
+
+/** Model turns through the app, which holds the sign-in. */
+export function createCosecTransport(): AgentTransport {
+  return createAppTransport(askThroughApp)
 }
 
 export function createAppTransport(ask: AskModel): AgentTransport {
@@ -357,8 +392,8 @@ export function createCosecAgent(deps: {
 }): CosecAgent {
   const { editor } = deps
   const transport = createAppTransport(deps.ask ?? askThroughApp)
-  let meeting: CosecMeeting | null = null
-  let author = 'CosecScribe assistant'
+  let meeting: CosecMeeting | null = currentMeeting
+  let author = COSEC_AUTHOR
   let steps: CosecAgentStep[] = []
   let changed = false
   let settle: ((result: CosecAgentResult) => void) | null = null
@@ -376,14 +411,7 @@ export function createCosecAgent(deps: {
     () => editor,
     numIds,
     () => ({ author }),
-    () => {
-      // the assistant's comments carry its name, not the name of the person at the Mac
-      const comments = deps.access()?.comments
-      const add = comments?.add
-      return comments && add
-        ? { ...comments, add: (range, text, meta) => add(range, text, { author, initials: 'CA', ...meta }) }
-        : comments
-    },
+    () => assistantComments(deps.access()?.comments, author),
     () => deps.access()?.hf,
     () => false,
     () => ({
@@ -409,21 +437,7 @@ export function createCosecAgent(deps: {
     () => deps.access()?.notes,
     () => false,
   )
-  // the docs skill without what needs the desktop bridge
-  const docsInApp: AgentSkill = {
-    id: docs.id,
-    get systemPrompt() {
-      return docs.systemPrompt
-    },
-    get tools() {
-      return docs.tools.filter((tool) => !NOT_IN_THE_APP.has(tool.name))
-    },
-    buildContext: () => docs.buildContext?.() ?? '',
-    executeTool: (call, signal) =>
-      NOT_IN_THE_APP.has(call.name)
-        ? { summary: call.name, output: `${call.name} is not available in this app.`, isError: true }
-        : docs.executeTool(call, signal),
-  }
+  const docsInApp = withoutDesktopTools(docs)
 
   const commands = deps.run ? [createCommandSkill(() => editor, deps.run)] : []
   const skills = [createMeetingSkill(() => meeting), docsInApp, ...commands]
@@ -436,7 +450,7 @@ export function createCosecAgent(deps: {
 
   const loop = new AgentLoop<unknown>({
     transport,
-    skill: composeSkills('minutes', INTRO, skills),
+    skill: composeSkills('minutes', COSEC_INTRO, skills),
     maxTurns: 30,
     captureSnapshot: () => editor.getJSON(),
     events: {
@@ -455,6 +469,7 @@ export function createCosecAgent(deps: {
     setMeeting: (next) => {
       if (meeting && (meeting.title !== next.title || meeting.transcript !== next.transcript)) loop.reset()
       meeting = next
+      currentMeeting = next
     },
     run: (instruction, by) =>
       new Promise((resolve) => {

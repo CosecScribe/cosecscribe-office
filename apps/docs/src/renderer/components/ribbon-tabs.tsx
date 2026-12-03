@@ -40,6 +40,7 @@ import type { RevisionFilter, RevisionScope } from '../editor/revision-filters'
 import type { ActionCommandId } from '../../shared/commands'
 import { RbCommand, useCommandGreyed, useRunCommand } from './ribbon-command'
 import { TRANSLATE_LANGS, ribbonLangKey } from './translate-langs'
+import { isCosecHost } from '../cosec-host'
 import {
   IconAccept,
   IconCaret,
@@ -785,6 +786,11 @@ export interface InsertTabProps extends TabProps {
 /** One-time "AI rewrites the whole document" acknowledgement */
 export const AI_REWRITE_ACK_KEY = 'docs-ai-rewrite-ack'
 
+/** " — Uses AI and consumes credits" on an AI button's tip; nothing inside the CosecScribe app, where the assistant is part of the plan */
+function aiCreditNote(t: (key: 'ribbonAiCreditNote') => string): string {
+  return isCosecHost() ? '' : ` — ${t('ribbonAiCreditNote')}`
+}
+
 export type { BalloonMode, RevisionDisplayMode }
 
 interface ReviewTabProps extends TabProps {
@@ -890,6 +896,8 @@ export function ReviewTab({
   // Editor / Translate send the full document to the agent, consume credits and
   // may rewrite everything — say so once before the first run.
   const confirmAiRewrite = () => {
+    // CosecScribe: the assistant's edits are tracked, so a rewrite can be rejected
+    if (isCosecHost()) return true
     if (localStorage.getItem(AI_REWRITE_ACK_KEY) === '1') return true
     if (!window.confirm(t('ribbonAiRewriteConfirm'))) return false
     localStorage.setItem(AI_REWRITE_ACK_KEY, '1')
@@ -905,7 +913,7 @@ export function ReviewTab({
           <button
             className="rb-big"
             disabled={!hasDoc}
-            data-tip={`${t('ribbonEditorTip')} — ${t('ribbonAiCreditNote')}`}
+            data-tip={`${t('ribbonEditorTip')}${aiCreditNote(t)}`}
             onClick={() => {
               if (hasRangeSelection()) onAiPreset(t('ribbonEditorSelectionPrompt'))
               else if (confirmAiRewrite()) onAiPreset(t('ribbonEditorPrompt'))
@@ -947,7 +955,7 @@ export function ReviewTab({
             <button
               className="rb-big"
               disabled={!hasDoc}
-              data-tip={`${t('ribbonTranslateTip')} — ${t('ribbonAiCreditNote')}`}
+              data-tip={`${t('ribbonTranslateTip')}${aiCreditNote(t)}`}
               onClick={() => toggleDropdown(setDropdown, 'translate')}
             >
               <span className="rb-big-icon">
@@ -1073,7 +1081,7 @@ export function ReviewTab({
           <button
             className="rb-big"
             disabled={!hasDoc || openCommentCount === 0}
-            data-tip={`${t('ribbonAiCommentsTip', { count: openCommentCount })} — ${t('ribbonAiCreditNote')}`}
+            data-tip={`${t('ribbonAiCommentsTip', { count: openCommentCount })}${aiCreditNote(t)}`}
             onClick={() => onAiPreset(t('ribbonAiCommentsPrompt'))}
           >
             <span className="rb-big-icon">
@@ -1289,7 +1297,7 @@ export function ReviewTab({
           <button
             className="rb-big"
             disabled={!hasDoc || revisionCount === 0}
-            data-tip={`${t('ribbonAiRevisionsTip', { count: revisionCount })} — ${t('ribbonAiCreditNote')}`}
+            data-tip={`${t('ribbonAiRevisionsTip', { count: revisionCount })}${aiCreditNote(t)}`}
             onClick={() => onAiPreset(t('ribbonAiRevisionsPrompt'))}
           >
             <span className="rb-big-icon">

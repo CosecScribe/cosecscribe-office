@@ -21,6 +21,8 @@ import '@genoffice/ui/ai-scope-quote.css'
 import '@genoffice/ui/image-viewer.css'
 import './styles.css'
 import './fonts/fonts.css'
+import './cosec-theme.css'
+import { isCosecHost } from './cosec-host'
 import { applyAiPanelPrefs, installScreenTips } from '@genoffice/ui'
 import { setAltChunkHtmlConverter } from '@genoffice/docx-engine'
 
@@ -59,6 +61,8 @@ async function bootstrap(): Promise<void> {
   setModuleLang(lang)
   document.documentElement.lang = htmlLang(lang)
   document.documentElement.dir = htmlDir(lang)
+  // CosecScribe: inside the app the AI pane wears CosecScribe's colours (cosec-theme.css)
+  document.documentElement.classList.toggle('cosec-host', isCosecHost())
   applyTheme(theme)
   applyDocumentTheme(docTheme ?? 'follow')
   window.desktop?.onThemeChanged(applyTheme)

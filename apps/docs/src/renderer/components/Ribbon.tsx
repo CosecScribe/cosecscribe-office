@@ -231,6 +231,8 @@ import {
   IconSendToBack,
   IconComments,
 } from './icons'
+import { CosecMark } from './cosec-mark'
+import { isCosecHost } from '../cosec-host'
 interface RibbonProps {
   /** App keyboard shortcuts reuse ribbon closures through here (font-size stepping keeps its coalescing) */
   actionsRef?: React.MutableRefObject<{
@@ -841,6 +843,8 @@ function RibbonInner({
   // button disabled states are only the visual layer on top
   const canEdit = hasDoc && fs.editable
   const aiEntry = useRibbonCommand('toggle-ai')
+  // CosecScribe: inside the app this group is the minutes assistant
+  const cosecHost = isCosecHost()
   const stylesPane = useRibbonCommand('styles-pane')
   const runCommand = useRunCommand()
   const docMode = docModeOf(readMode, trackChanges)
@@ -3172,13 +3176,13 @@ function RibbonInner({
               <div className="ribbon-group-items">
                 <button
                   className={`rb-big ai-entry ${aiEntry.pressed ? 'active' : ''}`}
-                  data-tip={t(aiEntry.control.tip)}
+                  data-tip={cosecHost ? 'Minutes assistant' : t(aiEntry.control.tip)}
                   onClick={aiEntry.run}
                 >
                   <span className="rb-big-icon">
-                    <GensparkMark size={26} />
+                    {cosecHost ? <CosecMark size={24} /> : <GensparkMark size={26} />}
                   </span>
-                  <span>Genspark AI</span>
+                  <span>{cosecHost ? 'Assistant' : 'Genspark AI'}</span>
                 </button>
                 <button
                   className="rb-big ai-entry"
@@ -3278,6 +3282,7 @@ function RibbonInner({
                   </span>
                   <span>{t('aiTidyBtn')}</span>
                 </button>
+                {!cosecHost && (
                 <button
                   className="rb-big ai-entry"
                   disabled={docEmpty}
@@ -3303,8 +3308,9 @@ function RibbonInner({
                   </span>
                   <span>{t('aiMindMapBtn')}</span>
                 </button>
+                )}
               </div>
-              <div className="ribbon-group-label">Genspark AI</div>
+              <div className="ribbon-group-label">{cosecHost ? 'Assistant' : 'Genspark AI'}</div>
             </div>
 
             <div className="ribbon-sep" />

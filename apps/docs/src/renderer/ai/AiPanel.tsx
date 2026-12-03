@@ -24,6 +24,7 @@ import {
   createKnowledgeBaseSkill,
   streamText,
   type AgentImage,
+  type AgentTransport,
   type KbFileInfo,
   type MindMapTreeNode,
 } from '@genoffice/agent-core'
@@ -90,6 +91,19 @@ import { useI18n, t as tModule, aiLangDirective, type StringKey } from '../i18n/
 import { createFileNav, Markdown } from '@genoffice/ui'
 import { AiComposer, AiScopeQuote, AiTypingIndicator, type AiScopeQuoteData } from '@genoffice/ui'
 import { GensparkMark } from '../components/icons'
+// CosecScribe (modified): inside the CosecScribe app this pane is the minutes assistant
+import { CosecMark } from '../components/cosec-mark'
+import { isCosecHost } from '../cosec-host'
+import {
+  assistantComments,
+  COSEC_AUTHOR,
+  COSEC_INTRO,
+  cosecMeeting,
+  createCommandSkill,
+  createCosecTransport,
+  createMeetingSkill,
+  withoutDesktopTools,
+} from '../cosec-agent'
 import sendEnterOn from '../assets/send-enter-on.png'
 import sendEnterOff from '../assets/send-enter-off.png'
 import sendStop from '../assets/send-stop.png'
@@ -240,6 +254,8 @@ interface AiPanelProps {
   numIdFallback?: NumIds | null
   /** preset instruction pushed from the ribbon or start screen; autoRun sends it immediately */
   preset?: { text: string; nonce: number; autoRun?: boolean } | null
+  /** CosecScribe: runs a ribbon command, for the assistant's word_command tool */
+  runCommand?: (command: never, payload?: string) => void
   /** false shows only the collapsed rail; the component stays mounted so panel state survives */
   open?: boolean
   /** true suppresses even the collapsed rail (the "show the AI sidebar" setting is off) */
@@ -283,6 +299,13 @@ interface AiPanelProps {
   onRevisionSelect?: (rev: RevisionRange) => void
   onRevisionRange?: (action: 'accept' | 'reject', rev: RevisionRange) => void
 }
+
+/** CosecScribe: what a company secretary asks of minutes, offered on an empty chat */
+const COSEC_STARTERS = [
+  'Make the resolutions more formal',
+  'Check the names against the transcript',
+  'Add the action items with owners and dates',
+]
 
 const EMPTY_REVIEW: ReviewEntry[] = []
 const EMPTY_NUMS: number[] = []
@@ -337,6 +360,7 @@ export function AiPanel({
   docEmpty,
   numIdFallback,
   preset,
+  runCommand,
   open = true,
   hideRail = false,
   onExpand,
@@ -742,9 +766,15 @@ export function AiPanel({
     })
   }
 
-  const transportRef = useRef<ReturnType<typeof createElectronTransport> | null>(null)
+  // CosecScribe: inside the app the model is reached through the app, which holds the sign-in
+  const cosec = useMemo(isCosecHost, [])
+  const runCommandRef = useRef(runCommand)
+  runCommandRef.current = runCommand
+  const transportRef = useRef<AgentTransport | null>(null)
   if (!transportRef.current)
-    transportRef.current = createElectronTransport(() => settingsRef.current)
+    transportRef.current = cosec
+      ? createCosecTransport()
+      : createElectronTransport(() => settingsRef.current)
 
   /**
    * Long-form writing: one tool-less request whose reply is the fragment, streamed
@@ -825,41 +855,57 @@ export function AiPanel({
       bullet: findNumId(blocksRef.current, 'bullet') ?? numIdFallbackRef.current?.bullet ?? null,
       ordered: findNumId(blocksRef.current, 'ordered') ?? numIdFallbackRef.current?.ordered ?? null,
     })
+    const docsSkill = createDocsSkill(
+      () => editorRef.current,
+      numIds,
+      () =>
+        cosec
+          ? { author: COSEC_AUTHOR }
+          : trackChangesRef.current
+            ? { author: aiRevisionAuthor() }
+            : undefined,
+      () => (cosec ? assistantComments(commentsAccessRef.current) : commentsAccessRef.current),
+      () => hfAccessRef.current,
+      () => imageGenerationAvailable(settingsRef.current, gskLoggedInRef.current),
+      () => ({
+        write: (spec, onProgress, signal) => runDocWriterRef.current(spec, onProgress, signal),
+      }),
+      () => pageSetupAccessRef.current,
+      () => docExtrasRef.current,
+      () => notesAccessRef.current,
+      () => mediaAnalysisAvailable(settingsRef.current, gskLoggedInRef.current),
+    )
     loopRef.current = new AgentLoop<PmNode>({
       transport: transportRef.current,
       systemSuffix: aiLangDirective,
-      skill: composeSkills('docs+files+skills', '', [
-        // the reader's starred files; empty while the user stars nothing —
-        // buildContext then returns '' and the skill stays out of the way.
-        // Mounted only when the bridge carries the kb channel at all: a test
-        // mock or an older preload must not grow tools that cannot execute.
-        ...(typeof window.desktop?.kbList === 'function'
-          ? [
-              createKnowledgeBaseSkill({
-                listFiles: () => kbFilesRef.current,
-                search: (query, limit) => window.desktop.kbSearch({ q: query, limit }),
-                read: (path, offset) => window.desktop.kbRead(path, offset),
-              }),
-            ]
-          : []),
-        createDocsSkill(
-          () => editorRef.current,
-          numIds,
-          () => (trackChangesRef.current ? { author: aiRevisionAuthor() } : undefined),
-          () => commentsAccessRef.current,
-          () => hfAccessRef.current,
-          () => imageGenerationAvailable(settingsRef.current, gskLoggedInRef.current),
-          () => ({
-            write: (spec, onProgress, signal) => runDocWriterRef.current(spec, onProgress, signal),
-          }),
-          () => pageSetupAccessRef.current,
-          () => docExtrasRef.current,
-          () => notesAccessRef.current,
-          () => mediaAnalysisAvailable(settingsRef.current, gskLoggedInRef.current),
-        ),
-        createFilesSkill(availableAttachments),
-        createSkillsSkill(),
-      ]),
+      skill: cosec
+        ? // the minutes assistant: the transcript, the editor's document tools and the ribbon's commands
+          composeSkills('minutes', COSEC_INTRO, [
+            createMeetingSkill(cosecMeeting.get),
+            withoutDesktopTools(docsSkill),
+            createCommandSkill(
+              () => editorRef.current,
+              (command, payload) => runCommandRef.current?.(command as never, payload),
+            ),
+          ])
+        : composeSkills('docs+files+skills', '', [
+            // the reader's starred files; empty while the user stars nothing —
+            // buildContext then returns '' and the skill stays out of the way.
+            // Mounted only when the bridge carries the kb channel at all: a test
+            // mock or an older preload must not grow tools that cannot execute.
+            ...(typeof window.desktop?.kbList === 'function'
+              ? [
+                  createKnowledgeBaseSkill({
+                    listFiles: () => kbFilesRef.current,
+                    search: (query, limit) => window.desktop.kbSearch({ q: query, limit }),
+                    read: (path, offset) => window.desktop.kbRead(path, offset),
+                  }),
+                ]
+              : []),
+            docsSkill,
+            createFilesSkill(availableAttachments),
+            createSkillsSkill(),
+          ]),
       captureSnapshot: () => editorRef.current.getJSON() as PmNode,
       events: {
         onText: (text) => patchLastAssistant({ text }),
@@ -878,7 +924,7 @@ export function AiPanel({
           if (execution.mutated) {
             // tracking off: accept immediately (same tick, so the yellow never paints);
             // tracking on: revisions stay pending, handled in the Review tab
-            if (!trackChangesRef.current) clearAiHighlights(true)
+            if (!cosec && !trackChangesRef.current) clearAiHighlights(true)
           }
           // mind maps ride the UI-only display side channel onto the message
           const display = execution.display
@@ -968,6 +1014,10 @@ export function AiPanel({
           // gsk status rather than matching the localized error text — but only
           // when Genspark is the provider: a BYOK user's error (e.g. their own
           // provider's rate limit) must not advertise a Genspark sign-in (genoffice#1948)
+          if (cosec) {
+            setBusy(false)
+            return
+          }
           void window.desktop
             .aiGskStatus()
             .then((status) => {
@@ -1324,6 +1374,7 @@ export function AiPanel({
   const pickAttachments = async () => mergeAttachments(await window.desktop.pickAttachments())
 
   const onDrop = async (e: React.DragEvent) => {
+    if (cosec) return
     e.preventDefault()
     e.stopPropagation()
     setDragOver(false)
@@ -1335,6 +1386,7 @@ export function AiPanel({
 
   /** Files pasted into the input: ones with a local path go through regular attachments; pure bitmaps like screenshots hit a temp file first */
   const onPasteFiles = async (files: File[]) => {
+    if (cosec) return
     const paths: string[] = []
     for (const f of files) {
       const p = window.desktop.getPathForFile(f)
@@ -1418,7 +1470,7 @@ export function AiPanel({
         aria-label={t('appExpandAiPanel')}
         onClick={onExpand}
       >
-        <GensparkMark size={22} />
+        {cosec ? <CosecMark size={20} /> : <GensparkMark size={22} />}
       </button>
     )
   }
@@ -1450,14 +1502,16 @@ export function AiPanel({
       />
       <div className="ai-panel-header">
         <span className="ai-panel-title">
-          <GensparkMark size={22} />
-          {t('aiPanelTitle')}
+          {cosec ? <CosecMark size={20} /> : <GensparkMark size={22} />}
+          {cosec ? 'Minutes assistant' : t('aiPanelTitle')}
         </span>
         <div className="ai-panel-header-actions">
-          <AiPanelSideButton
-            lang={lang}
-            onMove={(side) => window.desktop.setAiPanelPrefs({ side })}
-          />
+          {!cosec && (
+            <AiPanelSideButton
+              lang={lang}
+              onMove={(side) => window.desktop.setAiPanelPrefs({ side })}
+            />
+          )}
           {(chat.length > 0 || historicChat.length > 0) && (
             <button
               className="ai-header-btn"
@@ -1508,26 +1562,47 @@ export function AiPanel({
         {chat.length === 0 && historicChat.length === 0 && (
           <div className="ai-chat-empty">
             <div className="ai-chat-empty-title">
-              {t(docEmpty ? 'aiEmptyDraftTitle' : 'aiEmptyTitle')}
+              {cosec
+                ? 'Ask for a change to these minutes'
+                : t(docEmpty ? 'aiEmptyDraftTitle' : 'aiEmptyTitle')}
             </div>
             <div className="ai-chat-empty-body">
-              {t(docEmpty ? 'aiEmptyDraftBody1' : 'aiEmptyBody1')}
-              <br />
-              {t(docEmpty ? 'aiEmptyDraftBody2' : 'aiEmptyBody2')}
+              {cosec ? (
+                'I check facts against the transcript. My changes show on the page as tracked changes, so you accept or reject each one.'
+              ) : (
+                <>
+                  {t(docEmpty ? 'aiEmptyDraftBody1' : 'aiEmptyBody1')}
+                  <br />
+                  {t(docEmpty ? 'aiEmptyDraftBody2' : 'aiEmptyBody2')}
+                </>
+              )}
             </div>
             <div className="ai-starter-list">
-              {(docEmpty ? DRAFT_STARTER_PROMPTS : EDIT_STARTER_PROMPTS).map((p) => (
-                <button
-                  key={p}
-                  className="ai-starter"
-                  onClick={() => {
-                    setInput(t(p))
-                    inputRef.current?.focus()
-                  }}
-                >
-                  {t(p)}
-                </button>
-              ))}
+              {cosec
+                ? COSEC_STARTERS.map((p) => (
+                    <button
+                      key={p}
+                      className="ai-starter"
+                      onClick={() => {
+                        setInput(p)
+                        inputRef.current?.focus()
+                      }}
+                    >
+                      {p}
+                    </button>
+                  ))
+                : (docEmpty ? DRAFT_STARTER_PROMPTS : EDIT_STARTER_PROMPTS).map((p) => (
+                    <button
+                      key={p}
+                      className="ai-starter"
+                      onClick={() => {
+                        setInput(t(p))
+                        inputRef.current?.focus()
+                      }}
+                    >
+                      {t(p)}
+                    </button>
+                  ))}
             </div>
           </div>
         )}
@@ -1537,7 +1612,16 @@ export function AiPanel({
             !entry.text &&
             !entry.streaming &&
             !entry.error &&
-            !entry.tools?.length
+            (cosec || !entry.tools?.length)
+          ) {
+            return null
+          }
+          // CosecScribe: people see the answer and the changes, not the working in between
+          if (
+            cosec &&
+            entry.role === 'assistant' &&
+            !entry.error &&
+            chat[i + 1]?.role === 'assistant'
           ) {
             return null
           }
@@ -1582,7 +1666,9 @@ export function AiPanel({
                   <AiUsageChip usage={entry.usage} lang={lang} />
                 </div>
               )}
-              {entry.tools && entry.tools.length > 0 && <ToolChipList tools={entry.tools} />}
+              {!cosec && entry.tools && entry.tools.length > 0 && (
+                <ToolChipList tools={entry.tools} />
+              )}
               {entry.mindmap && (
                 <MindMapCard
                   tree={entry.mindmap}
@@ -1929,7 +2015,7 @@ export function AiPanel({
           }
           value={input}
           busy={busy}
-          placeholder={t('aiInputPlaceholder')}
+          placeholder={cosec ? 'Ask for a change, or ask a question' : t('aiInputPlaceholder')}
           hintIdle={t('aiHintIdle')}
           hintBusy={t('aiHintBusy')}
           hintIdleTitle={t('aiHintIdleTitle')}
@@ -1945,29 +2031,31 @@ export function AiPanel({
           onStop={cancel}
           onPasteFiles={(files) => void onPasteFiles(files)}
           footerStart={
-            <>
-              <AiModelPicker bridge={MODEL_BRIDGE} lang={lang} />
-              {sessionUsage && <AiUsageChip usage={sessionUsage} session lang={lang} />}
-              <AiSkillsMenu
-                lang={lang}
-                listSkills={listSkillsForMenu}
-                selected={attachedSkills}
-                onToggle={toggleSkill}
-                onAddFile={() => void pickAttachments()}
-                onManage={() => void window.desktop.openSkillsSettings?.()}
-              />
-              <button
-                type="button"
-                className={`ai-track-btn${trackChanges ? ' on' : ''}`}
-                onClick={toggleTrackChanges}
-                aria-pressed={trackChanges}
-                disabled={trackChangesLocked}
-                data-tip={trackChanges ? t('aiTrackOnTitle') : t('aiTrackOffTitle')}
-              >
-                <span className="ai-track-dot" aria-hidden />
-                <span className="ai-track-label">{t('aiTrackChanges')}</span>
-              </button>
-            </>
+            cosec ? null : (
+              <>
+                <AiModelPicker bridge={MODEL_BRIDGE} lang={lang} />
+                {sessionUsage && <AiUsageChip usage={sessionUsage} session lang={lang} />}
+                <AiSkillsMenu
+                  lang={lang}
+                  listSkills={listSkillsForMenu}
+                  selected={attachedSkills}
+                  onToggle={toggleSkill}
+                  onAddFile={() => void pickAttachments()}
+                  onManage={() => void window.desktop.openSkillsSettings?.()}
+                />
+                <button
+                  type="button"
+                  className={`ai-track-btn${trackChanges ? ' on' : ''}`}
+                  onClick={toggleTrackChanges}
+                  aria-pressed={trackChanges}
+                  disabled={trackChangesLocked}
+                  data-tip={trackChanges ? t('aiTrackOnTitle') : t('aiTrackOffTitle')}
+                >
+                  <span className="ai-track-dot" aria-hidden />
+                  <span className="ai-track-label">{t('aiTrackChanges')}</span>
+                </button>
+              </>
+            )
           }
         />
       </div>

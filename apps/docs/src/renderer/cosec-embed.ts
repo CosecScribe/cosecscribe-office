@@ -14,8 +14,7 @@
  *   changes()              how many tracked changes are waiting
  *   resolveAll(action)     accept or reject every tracked change
  *   nextChange()           go to the next tracked change
- *   setAssistant(on)       show the "Ask the assistant" pill on a selection; a click posts
- *                          { type: 'ask', text } to the app's `cosecAssistant` message handler
+ *   setAssistant(on)       open or close the assistant's pane (the editor's own AI pane)
  *   agent                  the assistant itself, with every document tool (see cosec-agent.ts)
  */
 import type { Editor } from '@tiptap/core'
@@ -93,6 +92,8 @@ export function installCosecEmbed(deps: {
   run: (command: ActionCommandId, payload?: string) => void
   dirty: () => boolean
   access: () => CosecAgentAccess | null
+  /** open or close the editor's AI pane, which is the assistant inside the app */
+  showAssistant?: (open: boolean) => void
 }): () => void {
   const { editor } = deps
   const agent = createCosecAgent({
@@ -100,7 +101,6 @@ export function installCosecEmbed(deps: {
     access: deps.access,
     run: (command, payload) => deps.run(command as ActionCommandId, payload),
   })
-  const pill = createAskPill(editor)
   const api: CosecDocs = {
     run: (command, payload) => deps.run(command as ActionCommandId, payload),
     markdown: async () => {
@@ -136,67 +136,13 @@ export function installCosecEmbed(deps: {
     changes: () => countChanges(listRevisionEntries(editor.state.doc)),
     resolveAll: (action) => deps.run(action === 'accept' ? 'accept-revision' : 'reject-revision', 'all'),
     nextChange: () => deps.run('revision-next'),
-    setAssistant: (on) => pill.enable(on),
+    setAssistant: (on) => deps.showAssistant?.(on),
     agent,
   }
   const w = window as unknown as { cosecDocs?: CosecDocs }
   w.cosecDocs = api
   return () => {
-    pill.destroy()
     agent.reset()
     if (w.cosecDocs === api) delete w.cosecDocs
-  }
-}
-
-type MessageHandlers = Record<string, { postMessage: (m: unknown) => void } | undefined>
-
-/** The "Ask the assistant" pill under a selection (Mac-WordAssistantSelection). */
-function createAskPill(editor: Editor) {
-  let enabled = false
-  const el = document.createElement('button')
-  el.type = 'button'
-  el.className = 'cosec-ask-pill'
-  el.textContent = '✦ Ask the assistant'
-  el.style.cssText =
-    'position:fixed;z-index:80;display:none;height:32px;padding:0 13px;border:0;border-radius:16px;' +
-    'background:#0D1B2A;color:#fff;font:600 13px Figtree,-apple-system,system-ui,sans-serif;' +
-    'box-shadow:0 8px 20px rgba(13,27,42,.25);cursor:pointer'
-  document.body.appendChild(el)
-
-  const selected = () => {
-    const { from, to, empty } = editor.state.selection
-    return empty ? '' : editor.state.doc.textBetween(from, to, '\n', '\n').trim()
-  }
-  const hide = () => {
-    el.style.display = 'none'
-  }
-  const place = ({ transaction }: { transaction?: { docChanged: boolean } } = {}) => {
-    // only a selection the person makes: an edit that moves the selection hides the pill
-    if (!enabled || transaction?.docChanged || selected().length < 3) return hide()
-    const end = editor.view.coordsAtPos(editor.state.selection.to)
-    el.style.display = 'block'
-    el.style.left = `${Math.max(8, Math.min(end.left - 60, window.innerWidth - 190))}px`
-    el.style.top = `${Math.min(end.bottom + 8, window.innerHeight - 44)}px`
-  }
-  el.addEventListener('mousedown', (e) => e.preventDefault()) // keep the selection
-  el.addEventListener('click', () => {
-    const text = selected()
-    const handlers = (window as unknown as { webkit?: { messageHandlers?: MessageHandlers } }).webkit?.messageHandlers
-    if (text) handlers?.cosecAssistant?.postMessage({ type: 'ask', text })
-    hide()
-  })
-  const onScroll = () => hide()
-  editor.on('selectionUpdate', place)
-  document.addEventListener('scroll', onScroll, true)
-  return {
-    enable(on: boolean) {
-      enabled = on
-      if (!on) hide()
-    },
-    destroy() {
-      editor.off('selectionUpdate', place)
-      document.removeEventListener('scroll', onScroll, true)
-      el.remove()
-    },
   }
 }

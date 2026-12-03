@@ -1,0 +1,69 @@
+/* CosecScribe's colours on the editor's AI pane (the minutes assistant inside the
+ * CosecScribe app). Added by CosecScribe; not part of upstream GenOffice. The pane,
+ * its composer and its accept / reject bar are the editor's own; only the palette
+ * is ours: ink #0D1B2A, cobalt #2563EB, teal #0F766E. */
+html.cosec-host .ai-panel,
+html.cosec-host .ai-rail,
+html.cosec-host .ai-ask-pop {
+  --color-text-primary: #0d1b2a;
+  --color-text-secondary: #5a6576;
+  --color-border-default: #e3e7ec;
+  --color-border-strong: #d5dbe3;
+  --color-bg-subtle: #f0f2f5;
+  --accent: #2563eb;
+  --text: #0d1b2a;
+  --text-dim: #5a6576;
+  --border: #e3e7ec;
+}
+
+/* what the secretary asked: ink, as in the rest of CosecScribe */
+html.cosec-host .ai-msg-user {
+  background: #0d1b2a;
+  color: #fff;
+  border-radius: 14px 14px 4px 14px;
+}
+
+html.cosec-host .ai-msg-assistant a {
+  color: #2563eb;
+}
+
+/* the first suggestion is the one we recommend */
+html.cosec-host .ai-starter:first-child {
+  border-color: transparent;
+  background: #e0f2ef;
+  color: #0f766e;
+  font-weight: 600;
+}
+
+html.cosec-host .ai-starter:hover {
+  border-color: #0d1b2a;
+  background: #fff;
+}
+
+html.cosec-host .ai-revision-bar {
+  background: #f7f9fb;
+}
+
+html.cosec-host .ai-revision-accept,
+html.cosec-host .ai-revision-bar .ai-revision-accept {
+  border-color: #0d1b2a;
+  background: #0d1b2a;
+  color: #fff;
+}
+
+html.cosec-host .ai-continue-btn {
+  border-color: #0d1b2a;
+  background: #0d1b2a;
+  color: #fff;
+}
+
+html.cosec-host .ai-ask-trigger {
+  background: #0d1b2a;
+  color: #fff;
+  border-color: #0d1b2a;
+}
+
+/* the ribbon's AI icons in cobalt */
+html.cosec-host .ai-feature-icon {
+  color: #2563eb;
+}

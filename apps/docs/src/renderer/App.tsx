@@ -154,6 +154,7 @@ import {
 } from './mail-merge/output'
 import { ZoteroDocumentController } from './zotero/controller'
 import { AiPanel, aiRevisionAuthor } from './ai/AiPanel'
+import { isCosecHost } from './cosec-host'
 import type { AiCommentsAccess, AiDocExtras, AiHeaderFooterAccess } from './ai/tools'
 import type { AiStyleInfo } from './ai/style-ops'
 import {
@@ -2735,6 +2736,7 @@ export function App() {
       run: runCommand,
       dirty: () => isDocDirty(fileCtxRef.current),
       access: () => cosecAgentAccessRef.current,
+      showAssistant: setShowAi,
     })
   }, [tornDown, editor, runCommand])
 
@@ -7304,6 +7306,7 @@ export function App() {
   // behind the one-time whole-document-rewrite acknowledgement
   const runAiProofread = useCallback(() => {
     if (
+      !isCosecHost() &&
       localStorage.getItem(AI_REWRITE_ACK_KEY) !== '1' &&
       !window.confirm(t('ribbonAiRewriteConfirm'))
     )
@@ -7832,6 +7835,7 @@ export function App() {
       }
       // a whole-document rewrite asks once, as the ribbon's Translate does
       if (
+        !isCosecHost() &&
         localStorage.getItem(AI_REWRITE_ACK_KEY) !== '1' &&
         !window.confirm(t('ribbonAiRewriteConfirm'))
       )
@@ -10284,6 +10288,7 @@ export function App() {
                 doc.isBlank ? { bullet: BLANK_BULLET_NUM_ID, ordered: BLANK_ORDERED_NUM_ID } : null
               }
               preset={aiPreset}
+              runCommand={runCommand}
               open={showAi}
               hideRail={!aiSidebarEnabled}
               onExpand={() => setShowAi(true)}

@@ -16,9 +16,11 @@
  *   nextChange()           go to the next tracked change
  *   setAssistant(on)       show the "Ask the assistant" pill on a selection; a click posts
  *                          { type: 'ask', text } to the app's `cosecAssistant` message handler
+ *   agent                  the assistant itself, with every document tool (see cosec-agent.ts)
  */
 import type { Editor } from '@tiptap/core'
 import type { ActionCommandId } from '../shared/commands'
+import { createCosecAgent, type CosecAgent, type CosecAgentAccess } from './cosec-agent'
 import { executeOps } from './ai/ops'
 import { listRevisionEntries } from './ai/revision-ops'
 import { documentToMarkdown } from './export-markdown'
@@ -40,6 +42,7 @@ export interface CosecDocs {
   resolveAll: (action: 'accept' | 'reject') => void
   nextChange: () => void
   setAssistant: (on: boolean) => void
+  agent: CosecAgent
 }
 
 /** Markdown the assistant may echo back from stored minutes: emphasis, headings, list markers. */
@@ -68,8 +71,10 @@ export function installCosecEmbed(deps: {
   editor: Editor
   run: (command: ActionCommandId, payload?: string) => void
   dirty: () => boolean
+  access: () => CosecAgentAccess | null
 }): () => void {
   const { editor } = deps
+  const agent = createCosecAgent({ editor, access: deps.access })
   const pill = createAskPill(editor)
   const api: CosecDocs = {
     run: (command, payload) => deps.run(command as ActionCommandId, payload),
@@ -107,11 +112,13 @@ export function installCosecEmbed(deps: {
     resolveAll: (action) => deps.run(action === 'accept' ? 'accept-revision' : 'reject-revision', 'all'),
     nextChange: () => deps.run('revision-next'),
     setAssistant: (on) => pill.enable(on),
+    agent,
   }
   const w = window as unknown as { cosecDocs?: CosecDocs }
   w.cosecDocs = api
   return () => {
     pill.destroy()
+    agent.reset()
     if (w.cosecDocs === api) delete w.cosecDocs
   }
 }

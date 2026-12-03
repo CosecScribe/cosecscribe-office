@@ -818,6 +818,7 @@ const WORD_COUNT_SLOW_INTERVAL_MS = 2000
 import { runHeadlessDocumentExport } from './headless-export'
 import { installMcpBridge } from './mcp-bridge'
 import { installCosecEmbed } from './cosec-embed' // CosecScribe: embedding hook
+import type { CosecAgentAccess } from './cosec-agent' // CosecScribe: the minutes assistant
 import {
   clampDocsZoom,
   DOCS_ZOOM_MAX,
@@ -2726,9 +2727,15 @@ export function App() {
   }, [tornDown, editor])
 
   // CosecScribe (modified): expose commands and the Markdown export to the Mac app
+  const cosecAgentAccessRef = useRef<CosecAgentAccess | null>(null)
   useEffect(() => {
     if (tornDown || !editor) return
-    return installCosecEmbed({ editor, run: runCommand, dirty: () => isDocDirty(fileCtxRef.current) })
+    return installCosecEmbed({
+      editor,
+      run: runCommand,
+      dirty: () => isDocDirty(fileCtxRef.current),
+      access: () => cosecAgentAccessRef.current,
+    })
   }, [tornDown, editor, runCommand])
 
   // Recompute the document-level line-height factor while editing:
@@ -10097,6 +10104,16 @@ export function App() {
     tableGridlines ? 'show-table-gridlines' : '',
   ].join(' ')
 
+  // CosecScribe (modified): what the minutes assistant's tools reach, the same as the AI panel's
+  cosecAgentAccessRef.current = {
+    comments: aiCommentsAccess,
+    hf: aiHfAccess,
+    pageSetup: aiPageSetupAccess,
+    extras: aiDocExtras,
+    notes: aiNotesAccess,
+    blocks: doc?.parsed.blocks ?? [],
+    numIdFallback: doc?.isBlank ? { bullet: BLANK_BULLET_NUM_ID, ordered: BLANK_ORDERED_NUM_ID } : null,
+  }
   return (
     <div
       className={`app ${readMode ? 'read-mode' : ''}${focusMode ? ' focus-mode' : ''}${commentsUi.panel ? ' comments-pane-open' : ''}${revisionDisplay !== 'all' ? ` rev-display-${revisionDisplay}` : ''}${balloonsActive && balloonMode === 'revisions' ? ' rev-balloon' : ''}${revisionFilter.insDel ? '' : ' rev-hide-insdel'}${revisionFilter.format ? '' : ' rev-hide-format'}${tcOptions.balloonLines ? '' : ' markup-no-lines'}`}

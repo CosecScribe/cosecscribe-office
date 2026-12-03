@@ -3868,16 +3868,18 @@ th[data-rev-fmt] {
   padding-top: 2px;
 }
 
-/* Word's print layout: the header/footer boundary shows only while editing it,
-   and strips at rest are drawn washed out (per child: an opacity on the strip
+/* Word's print layout: the header/footer boundary shows only while editing it.
+   Word also draws strips at rest washed out (per child: an opacity on the strip
    itself would trap behindDoc boxes in its stacking context) */
 .page-hf-header.page-hf-editing,
 .page-hf-footer.page-hf-editing {
   border-color: var(--docs-paper-hf-line);
 }
 
+/* CosecScribe: headers and footers keep full ink at rest (the letterhead must not
+   look faded while the minutes are edited), so Word's 0.5 washout is off. */
 .page-hf:not(.page-hf-editing) > :not(.page-hf-tags) {
-  opacity: 0.5;
+  opacity: 1;
 }
 
 /* Word/WPS crop marks: an L at each text-boundary corner, arms running out into
